@@ -589,6 +589,34 @@ if command -v systemctl >/dev/null 2>&1; then
         systemctl --user start marathon-session.target
         # A hot shell replacement keeps the user manager alive. Rebind portal
         # processes which inherited the previous compositor socket instead of
+    ) </dev/null >/dev/null 2>&1 &
+fi
+
+# ---- External IME: fcitx5 + WowType ----------------------------------------
+#
+# Wait for the shell's first frame (the same ready-marker pattern as the
+# portal block above), start fcitx5, then pin the input group's current IM
+# to wowtype: the profile (Items/0=wowtype) selects it at startup already,
+# this guards against fcitx5 5.1.x falling back to the keyboard layout. The
+# shell advertises zwp_input_method_manager_v2 and
+# zwp_virtual_keyboard_manager_v1, which fcitx5's waylandim binds to (see
+# shell/src/wayland/inputmethodv2.cpp). Set MARATHON_NO_FCITX5=1 in the
+# session environment to turn it off.
+if command -v fcitx5 >/dev/null 2>&1 && [ -z "${MARATHON_NO_FCITX5:-}" ]; then
+    (
+        while [ ! -e "$XDG_RUNTIME_DIR/marathon-shell-ready" ]; do
+            kill -0 $$ 2>/dev/null || exit 0
+            sleep 0.2
+        done
+        sleep 2
+        fcitx5 -d >/dev/null 2>&1 &
+        i=0
+        while [ $i -lt 40 ]; do
+            busctl --user call org.fcitx.Fcitx5 /controller \
+                org.fcitx.Fcitx.Controller1 SetCurrentIM s wowtype >/dev/null 2>&1 && break
+            sleep 0.5
+            i=$((i+1))
+        done
         # leaving them in a broken-pipe restart loop.
         systemctl --user restart xdg-desktop-portal-gtk.service \
             xdg-desktop-portal.service >/dev/null 2>&1 || true
