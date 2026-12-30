@@ -222,7 +222,8 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setAndroidRotation"]
         fn set_android_rotation(self: Pin<&mut Display>, rotation: i32);
-        /// A key was pressed: the keyboard lights while the screen is on.
+        /// The keyboard light follows the screen: lit while the screen is on,
+        /// out with it (or under Nightshade).
         #[qinvokable]
         #[cxx_name = "keyboardUsed"]
         fn keyboard_used(self: Pin<&mut Display>);
@@ -257,8 +258,6 @@ use qobject::Display;
 pub(crate) static DISPLAY: OnceLock<cxx_qt::CxxQtThread<Display>> = OnceLock::new();
 static SCREEN_ON: AtomicBool = AtomicBool::new(true);
 
-/// How long the keyboard stays lit after the last key or screen wake.
-const KEYBOARD_LIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The sleep screen's frame reaching the panel, then the panel's clear
 /// (the driver's clear and its 100 ms restore) finishing before power-down.
 const SLEEP_SCREEN_DRAWN: Duration = Duration::from_millis(400);
@@ -304,7 +303,6 @@ pub struct DisplayRust {
     panel: Option<Panel>,
     leds_dir: PathBuf,
     keyboards_lit: bool,
-    keyboard_presses: u64,
     sensors: Option<Sender<(bool, bool)>>,
     accelerometer: Option<Sender<bool>>,
     rotation_wanted: bool,
@@ -362,7 +360,6 @@ impl Default for DisplayRust {
             panel: None,
             leds_dir: PathBuf::from("/sys/class/leds"),
             keyboards_lit: false,
-            keyboard_presses: 0,
             sensors: None,
             accelerometer: None,
             rotation_wanted: false,
@@ -863,6 +860,9 @@ impl Display {
             self.as_mut().set_dim(dim);
         }
         set!(self, nightshade, nightshade_changed, on);
+        if !on {
+            self.as_mut().keyboard_used();
+        }
         self.want_sensors();
     }
 
@@ -1115,26 +1115,11 @@ impl Display {
         self.want_sensors();
     }
 
+    /// The keyboard light follows the screen: lit while it is on (and
+    /// Nightshade, the dim bedside clock, is not), out with the screen.
     fn keyboard_used(mut self: Pin<&mut Self>) {
-        if !self.screen_on {
-            return;
-        }
-        self.as_mut().set_keyboards_lit(true);
-        let press = {
-            let mut rust = self.as_mut().rust_mut();
-            rust.keyboard_presses += 1;
-            rust.keyboard_presses
-        };
-        let qt = self.qt_thread();
-        io::spawn(async move {
-            Timer::after(KEYBOARD_LIGHT_TIMEOUT).await;
-            qt.queue(move |mut obj| {
-                if obj.keyboard_presses == press {
-                    obj.as_mut().set_keyboards_lit(false);
-                }
-            })
-            .ok();
-        });
+        let lit = self.screen_on && !self.nightshade;
+        self.as_mut().set_keyboards_lit(lit);
     }
 
     fn set_keyboards_lit(mut self: Pin<&mut Self>, on: bool) {
