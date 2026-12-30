@@ -139,7 +139,7 @@ fn field(app: &App, name: &str) -> QVariant {
     let text = |s: &str| QVariant::from(&QString::from(s));
     match name {
         "id" => text(&app.id),
-        "name" => text(&app.name),
+        "name" => text(app.localized_name(marathon_i18n::current())),
         "icon" => text(&app.icon),
         // MarathonAppRegistry::AppType's Marathon.
         "type" => QVariant::from(&1_i32),
